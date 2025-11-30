@@ -1,65 +1,134 @@
-import Image from "next/image";
+'use client';
 
-export default function Home() {
-  return (
-    <div className="flex min-h-screen items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex min-h-screen w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the page.tsx file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
-        </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={16}
-            />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
-        </div>
-      </main>
-    </div>
-  );
+import React, {useEffect, useMemo, useRef, useState} from 'react';
+import SessionItem from '@components/SessionItem';
+import {fetchSessions, simulateErrorOnce} from '@lib/fetchSessions';
+import {debounce} from '@lib/debounce';
+import {stableSortByPopularity, type SortDir} from '@lib/sort';
+
+import type {Session} from '@custom-types/session';
+
+export default function Page() {
+    const [sessions, setSessions] = useState<Session[]>([]);
+    const [completed, setCompleted] = useState<Record<string, boolean>>({});
+    const [loading, setLoading] = useState(false);
+    const [error, setError] = useState<string | null>(null);
+    const [query, setQuery] = useState('');
+    const [sortDir, setSortDir] = useState<SortDir>('desc');
+
+    const liveRef = useRef<HTMLDivElement>(null);
+
+    async function load(ctrl = new AbortController()) {
+        setLoading(true);
+        setError(null);
+        try {
+            const data: Session[] = await fetchSessions({signal: ctrl.signal});
+            setSessions(data);
+        } catch (e: unknown) {
+            if (e instanceof DOMException && e.name === 'AbortError') return;
+            const message = e instanceof Error ? e.message : "Something went wrong";
+            setError(message || "Something went wrong");
+        } finally {
+            setLoading(false);
+        }
+    }
+
+    useEffect(() => {
+        const ac = new AbortController();
+        load(ac).then();
+        return () => ac.abort();
+    }, []);
+
+    // announce loading state changes politely
+    useEffect(() => {
+        if (!liveRef.current) return;
+        liveRef.current.textContent = loading ? "Loading sessions…" : error ? "Error loading sessions" : "";
+    }, [loading, error]);
+
+    const debouncedSetQuery = useMemo(() => debounce((v: string) => setQuery(v), 300), []);
+
+    const filteredSorted = useMemo(() => {
+        const q = query.trim().toLowerCase();
+        const filtered = q
+            ? sessions.filter(s => s.title.toLowerCase().includes(q))
+            : sessions.slice();
+        return stableSortByPopularity(filtered, sortDir);
+    }, [sessions, query, sortDir]);
+
+    const onToggleCompleted = (id: string) => {
+        setCompleted(prev => ({...prev, [id]: !prev[id]}));
+    };
+
+    const onRetry = () => {
+        const ac = new AbortController();
+        load(ac).then();
+    };
+
+    return (
+        <main className="max-w-[800px] mx-auto p-4">
+            <h1 className="font-black mb-2">Learning Sessions Browser</h1>
+
+            <div className="flex justify-between items-center gap-2 mb-4">
+                <label>
+                    <span className="sr-only">Search by title</span>
+                    <input
+                        className="border border-gray-300 rounded px-2 py-1"
+                        type="search"
+                        placeholder="Search by title…"
+                        onChange={(e) => debouncedSetQuery(e.target.value)}
+                        aria-label="Search by title"
+                    />
+                </label>
+                <button
+                    className="cursor-pointer"
+                    type="button"
+                    onClick={() => setSortDir(d => (d === 'asc' ? 'desc' : 'asc'))}
+                    aria-pressed={sortDir === 'asc'}
+                >
+                    Sort: popularity {sortDir === 'asc' ? '↑' : '↓'}
+                </button>
+                <button
+                    className="cursor-pointer"
+                    type="button"
+                    onClick={() => {
+                        simulateErrorOnce();
+                        onRetry();
+                    }}>
+                    Simulate error on next load
+                </button>
+            </div>
+
+            <div role="status" aria-live="polite" className="sr-only" ref={liveRef}/>
+
+
+            <section aria-busy={loading}>
+                {loading && <p>Loading…</p>}
+
+                {error && (
+                    <div role="alert">
+                        <p>We couldn’t load sessions. Please try again.</p>
+                        <button type="button" onClick={onRetry}>Retry</button>
+                    </div>
+                )}
+
+                {!loading && !error && filteredSorted.length === 0 && (
+                    <p>No sessions match your search.</p>
+                )}
+
+                {!loading && !error && filteredSorted.length > 0 && (
+                    <ul role="list" className="list-none p-0 m-0 grid gap-3">
+                        {filteredSorted.map(s => (
+                            <SessionItem
+                                key={s.id}
+                                session={s}
+                                completed={Boolean(completed[s.id])}
+                                onToggle={onToggleCompleted}
+                                highlight={query}
+                            />
+                        ))}
+                    </ul>
+                )}
+            </section>
+        </main>
+    );
 }

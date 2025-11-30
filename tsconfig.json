@@ -19,7 +19,11 @@
       }
     ],
     "paths": {
-      "@/*": ["./src/*"]
+      "@/*": ["./src/*"],
+      "@components*": ["./src/components/*"],
+      "@lib*": ["./src/lib/*"],
+      "@styles*": ["./src/styles/*"],
+      "@custom-types*": ["./src/types/*"],
     }
   },
   "include": [
